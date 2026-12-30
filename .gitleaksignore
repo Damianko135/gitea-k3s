@@ -1,0 +1,3 @@
+# False positives: the name of a Secret key, not a value
+c321305bbe33edaa9acb5c729d37aa6411de992e:apps/anubis/anubis-atlantis.yaml:generic-api-key:39
+bd9db89486499761fce31df4d9f78ac4844f165c:apps/anubis/deployment.yaml:generic-api-key:39
