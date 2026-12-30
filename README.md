@@ -1,7 +1,8 @@
 # Self-hosted Git platform on K3s
 
 > **Archived.** This is the final K3s version of a platform I built and later moved to Talos Linux.
-> Domains, addresses and names are placeholders; replace them before use. The first, script-driven
+> Domains, addresses and names are placeholders; replace them before use.
+> It is no longer maintained: update and harden every component before you run it. The first, script-driven
 > version is in the git history.
 
 Gitea with Actions runners on a K3s cluster of Proxmox VMs, run GitOps-style:
@@ -131,12 +132,6 @@ apps/        manifests and Helm values per component
 - The public NIC reaches only new or rebuilt VMs, because `network` is in `ignore_changes`. VMs created before it existed get no `public0`, and Ansible skips them.
 - Every PVC uses K3s `local-path`. Volumes are pinned to one node, can't be expanded in place, and aren't replicated at the storage level.
 - PostgreSQL HA has two nodes and no witness, so a network partition between them has no arbiter.
-- The PostgreSQL, pgpool and Valkey images are the chart defaults from `bitnamilegacy/*`, which is frozen and gets no security updates.
-- Valkey has no password. Only `apps/gitea/networkpolicy-valkey.yaml` isolates it.
-- NetworkPolicies select specific pods, and there is no namespace-wide default-deny.
-- No backup has been restore-tested.
 - Objects written to the Gitea PVC before Garage storage was configured were not migrated.
 - Runner autoscaling is waiting on an upstream KEDA Gitea scaler (see `apps/gitea-runner/scaledobject.yaml`).
 - The OpenTofu state lives in Gitea, inside the cluster it manages. It is encrypted client-side; `scripts/07-pull-state.sh` keeps the off-cluster copy and has to be run after every apply. Losing `TF_VAR_state_passphrase` makes every copy unreadable.
-- The Proxmox token and OIDC/LDAP credentials exist only in `terraform/terraform.tfvars` (local) and the Actions secrets. Back the file up.
-- The `gitea/gitea-app-secrets` Secret is the only copy of the key that decrypts Gitea data in the database backups, and no backup job captures it. Keep a copy off-cluster (COMMANDS.md, Backups).
