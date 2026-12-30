@@ -1,0 +1,18 @@
+// Managed by Ansible (system-utils-install.yml).
+//
+// Updates (kernel included) install automatically, but never reboot: kured
+// (apps/kured) watches /var/run/reboot-required and reboots one node at a
+// time inside its window. Automatic-Reboot is set explicitly so the two
+// never both decide.
+Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}";
+    "${distro_id}:${distro_codename}-security";
+    "${distro_id}:${distro_codename}-updates";
+};
+
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "false";
+
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "true";

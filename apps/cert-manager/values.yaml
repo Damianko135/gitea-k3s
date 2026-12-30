@@ -1,0 +1,17 @@
+# The HTTP-01 self-check resolves git.example.com through the CoreDNS
+# override (platform/coredns/), so no hostAliases are needed here.
+crds:
+  enabled: true
+  # Keep CRDs (and all Certificates/Issuers with them) if the app is deleted.
+  keep: true
+resources:
+  requests: {cpu: 10m, memory: 64Mi}
+  limits: {memory: 256Mi}
+webhook:
+  resources:
+    requests: {cpu: 10m, memory: 96Mi}
+    limits: {memory: 256Mi}
+cainjector:
+  resources:
+    requests: {cpu: 10m, memory: 128Mi}
+    limits: {memory: 384Mi}

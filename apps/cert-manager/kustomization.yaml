@@ -1,5 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+# Lists only the namespace so Argo CD doesn't apply values.yaml as a manifest.
 resources:
-  - base
+  - networkpolicy.yaml
+  - namespace.yaml

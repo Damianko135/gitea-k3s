@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
-# Reset application-layer resources.
+# Deletes the cert-manager, traefik, anubis, gitea, gitea-runners(-infra) and garage
+# namespaces (PVCs included) plus Traefik/cert-manager cluster-scoped leftovers.
+# Argo CD and its Applications are untouched, so Argo CD recreates the apps.
+# The scripts/01 and scripts/06 secrets are saved first and restored at the
+# end; the runner tokens go back as placeholders, and the Garage S3 keys are
+# not kept, because the fresh Gitea and Garage get theirs from the bootstrap Jobs.
+# Gitea's database goes too, and with it the OpenTofu state, the Cloud-Infra
+# repo and its Actions secrets: the script refuses to run without an
+# off-cluster state copy (scripts/07-pull-state.sh).
 
 set -euo pipefail
 
@@ -7,12 +15,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib-functions.sh
 source "${SCRIPT_DIR}/lib-functions.sh"
 
-APP_NAMESPACES=(cert-manager traefik anubis gitea gitea-runners atlantis)
+APP_NAMESPACES=(cert-manager traefik anubis gitea gitea-runners gitea-runners-infra garage)
 TRAEFIK_CLUSTER_RESOURCES=(ingressclass/traefik clusterrole/traefik clusterrolebinding/traefik)
 CERT_MANAGER_CLUSTER_ISSUERS=(clusterissuer/letsencrypt-prod clusterissuer/letsencrypt-staging)
-HELM_RELEASES=(
-  "gitea:gitea"
+# <namespace>/<name> of the scripts/01 secrets that Argo CD cannot recreate.
+KEPT_SECRETS=(
+  gitea/gitea-admin
+  gitea/postgresql-ha-credentials
+  gitea/postgresql-ha-pgpool-credentials
+  gitea/gitea-metrics-token
+  gitea/gitea-app-secrets
+  garage/garage-rpc
+  anubis/anubis-key
 )
+PROVIDER_LABEL="app.kubernetes.io/managed-by=auth-providers"
+RUNNER_TOKEN_SECRETS=(gitea-runner-registration gitea-api-token)
 
 usage() {
   cat <<'USAGE'
@@ -51,9 +68,21 @@ fi
 
 log "Preparing to reset application workloads..."
 
+# Gitea holds the OpenTofu state (terraform/main.tf), and the reset wipes
+# Gitea's database and Garage. Without an off-cluster copy the VMs become
+# unmanaged. -f doesn't skip this; SKIP_STATE_BACKUP_CHECK=true does.
+latest_state=$(ls -t "${SCRIPT_DIR}/../state-backups/"*.tfstate 2>/dev/null | head -n1 || true)
+if [[ "${SKIP_STATE_BACKUP_CHECK:-false}" != "true" ]]; then
+  [[ -n "${latest_state}" ]] \
+    || die "No state-backups/*.tfstate: run scripts/07-pull-state.sh first (the reset deletes the only in-cluster copy of the OpenTofu state)."
+  log "Newest off-cluster state copy: ${latest_state##*/} - make sure no apply ran after it."
+fi
+
 if [[ "${force}" != "true" ]]; then
   echo ""
-  warn "This will delete ALL application workloads in the cluster"
+  warn "This will delete ALL application workloads in the cluster, including the"
+  warn "OpenTofu state in Gitea and the Cloud-Infra repo with its Actions secrets."
+  warn "Afterwards: COMMANDS.md, State (move the state back) and Deploy workflow."
   read -r -p "Continue? (yes/no) " response
   if [[ ! "${response}" =~ ^[Yy][Ee][Ss]?$ ]]; then
     log "Cancelled"
@@ -61,30 +90,42 @@ if [[ "${force}" != "true" ]]; then
   fi
 fi
 
-require_binary kubectl helm
+require_binary kubectl jq
 require_cluster
 
-cleanup_helm_releases() {
-  local namespace="$1"
-  local releases
+# Writes the kept secrets as one List manifest, stripped to name, namespace,
+# labels, type and data so it can be re-created in fresh namespaces.
+save_secrets() {
+  local out="$1" ref
+  {
+    for ref in "${KEPT_SECRETS[@]}"; do
+      kubectl get secret "${ref#*/}" -n "${ref%%/*}" -o json 2>/dev/null \
+        || warn "Not found, not kept: ${ref}"
+    done
+    kubectl get secret -n gitea -l "${PROVIDER_LABEL}" -o json | jq '.items[]'
+  } | jq -s '{apiVersion: "v1", kind: "List", items: map({
+      apiVersion, kind, type, data,
+      metadata: {name: .metadata.name, namespace: .metadata.namespace,
+                 labels: (.metadata.labels // {})}})}' > "${out}"
+}
 
-  releases=$(helm list -n "${namespace}" --short 2>/dev/null || true)
-  if [[ -z "${releases}" ]]; then
-    return 0
-  fi
-
-  while IFS= read -r release; do
-    [[ -n "${release}" ]] || continue
-    log "Uninstalling Helm release: ${release}"
-    helm uninstall "${release}" -n "${namespace}" --wait >/dev/null 2>&1 || true
-  done <<< "${releases}"
+restore_secrets() {
+  local file="$1" ns name
+  for ns in gitea gitea-runners anubis garage; do
+    kubectl create namespace "${ns}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null || return 1
+  done
+  kubectl apply -f "${file}" >/dev/null || return 1
+  for name in "${RUNNER_TOKEN_SECRETS[@]}"; do
+    kubectl create secret generic "${name}" -n gitea-runners \
+      --from-literal=token=placeholder-update-after-gitea-is-up \
+      --dry-run=client -o yaml | kubectl apply -f - >/dev/null || return 1
+  done
 }
 
 cleanup_namespace() {
   local namespace="$1"
 
   log "Cleaning up namespace: ${namespace}"
-  cleanup_helm_releases "${namespace}"
 
   kubectl delete pods --all -n "${namespace}" --grace-period=0 --force >/dev/null 2>&1 || true
   kubectl delete all,ingress,networkpolicy,configmap,secret,serviceaccount,role,rolebinding,pvc \
@@ -140,15 +181,11 @@ cleanup_cluster_scoped_resources() {
   done
 }
 
-step_header 1 "Uninstalling Helm releases"
-for release_info in "${HELM_RELEASES[@]}"; do
-  release_name="${release_info%%:*}"
-  release_namespace="${release_info##*:}"
-  if helm status "${release_name}" -n "${release_namespace}" >/dev/null 2>&1; then
-    log "Uninstalling: ${release_name} from ${release_namespace}"
-    helm uninstall "${release_name}" -n "${release_namespace}" --wait >/dev/null 2>&1 || true
-  fi
- done
+step_header 1 "Saving bootstrap and provider secrets"
+SAVED_SECRETS="$(mktemp)"
+chmod 600 "${SAVED_SECRETS}"
+save_secrets "${SAVED_SECRETS}"
+log "Saved $(jq '.items | length' "${SAVED_SECRETS}") secret(s) to ${SAVED_SECRETS}"
 
 step_header 2 "Deleting application namespaces"
 for namespace in "${APP_NAMESPACES[@]}"; do
@@ -157,6 +194,13 @@ done
 
 step_header 3 "Removing cluster-scoped resources"
 cleanup_cluster_scoped_resources
+
+step_header 4 "Restoring bootstrap and provider secrets"
+# On failure the copy stays (mode 600) so nothing is lost; re-run this step by hand.
+restore_secrets "${SAVED_SECRETS}" \
+  || die "Restore failed; apply ${SAVED_SECRETS} once the namespaces are gone, then delete it"
+rm -f "${SAVED_SECRETS}"
+log "Restored; runner tokens reset to placeholders"
 
 section_header "Reset Validation"
 echo ""

@@ -25,8 +25,8 @@ spec:
             name: anubis-policy
       containers:
         - name: anubis
-          image: ghcr.io/techarohq/anubis:latest
-          imagePullPolicy: Always
+          image: ghcr.io/techarohq/anubis:v1.27.0
+          imagePullPolicy: IfNotPresent
           env:
             - name: BIND
               value: ":8080"

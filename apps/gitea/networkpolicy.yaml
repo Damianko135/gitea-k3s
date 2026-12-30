@@ -7,8 +7,7 @@ metadata:
     app.kubernetes.io/name: gitea
     app.kubernetes.io/part-of: source-control
 spec:
-  # Targets the Gitea application pods created by the Helm chart.
-  # The chart uses app.kubernetes.io/name: gitea (not the legacy app: gitea label).
+  # Garage egress (3900) is added by networkpolicy-garage.yaml.
   podSelector:
     matchLabels:
       app.kubernetes.io/name: gitea
@@ -32,14 +31,23 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
+    # Infra runner: runner protocol, git, and the OpenTofu state backend.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: keda
+              kubernetes.io/metadata.name: gitea-runners-infra
       ports:
         - protocol: TCP
           port: 3000
-    # Anubis fetches Open Graph metadata via OG_PASSTHROUGH
+    # PENDING kedacore/keda#8087: KEDA polling Gitea for queued jobs
+    # (apps/gitea-runner/scaledobject.yaml checklist item 6).
+    # - from:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: keda
+    #   ports:
+    #     - protocol: TCP
+    #       port: 3000
     - from:
         - namespaceSelector:
             matchLabels:
@@ -50,20 +58,8 @@ spec:
       ports:
         - protocol: TCP
           port: 3000
-    # Atlantis reads PR info and posts comments via Gitea API
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: atlantis
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: atlantis
-      ports:
-        - protocol: TCP
-          port: 3000
   egress:
-    # Gitea connects to pgpool (connection router), not directly to PostgreSQL nodes.
-    # Bitnami postgresql-ha pgpool pods use app.kubernetes.io/component: pgpool.
+    # Gitea talks to pgpool, never to the PostgreSQL pods directly.
     - to:
         - podSelector:
             matchLabels:
@@ -71,8 +67,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    # Valkey cluster is chart-managed in the same namespace.
-    # The valkey-cluster subchart labels pods app.kubernetes.io/name: valkey-cluster.
     - to:
         - podSelector:
             matchLabels:
@@ -92,25 +86,14 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # Webhook delivery to Atlantis (internal, avoids Anubis PoW)
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: atlantis
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: atlantis
-      ports:
-        - protocol: TCP
-          port: 4141
-    # Allow outbound HTTPS for webhooks, OAuth providers, repository mirroring, and LFS.
+    # Webhooks, OAuth providers, mirroring.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
       ports:
         - protocol: TCP
           port: 443
-    # Allow outbound SMTP-TLS for email notifications.
+    # SMTP submission for notification mail.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -11,14 +11,17 @@ spec:
     average: 100
     burst: 200
 ---
+# For the sources that bypass Anubis (apps/anubis/ingressroute.yaml). Higher
+# than the public limit: many users and runners can share one NAT address,
+# and the bucket is per source IP (and per Traefik replica).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
-  name: gitea-https-redirect
+  name: gitea-rate-limit-trusted
   namespace: gitea
   annotations:
     kubernetes.io/ingress.class: traefik
 spec:
-  redirectScheme:
-    scheme: https
-    permanent: true
+  rateLimit:
+    average: 300
+    burst: 600

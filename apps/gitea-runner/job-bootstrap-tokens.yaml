@@ -1,0 +1,82 @@
+# Mints the runner registration token via the Gitea admin API. No sync-wave
+# annotation (wave 0), so it runs before the Deployment (wave 1). No-ops once
+# the Secret holds a real token; re-mint steps are in COMMANDS.md.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: runner-token-bootstrap
+  labels:
+    app.kubernetes.io/name: runner-token-bootstrap
+  annotations:
+    # Force=true: Replace alone is rejected on re-sync because the API server
+    # adds spec.selector to Jobs, which wedges the app. Delete+recreate is
+    # safe since the script is idempotent.
+    argocd.argoproj.io/sync-options: Replace=true,Force=true
+spec:
+  backoffLimit: 20
+  # Generous ceiling: on a fresh cluster this Job waits for Gitea to come up.
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: runner-token-bootstrap
+    spec:
+      serviceAccountName: runner-token-bootstrap
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: alpine/k8s:1.32.3
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              set -o pipefail
+              GITEA=http://gitea-http.gitea.svc.cluster.local:3000
+              echo "Waiting for the Gitea API..."
+              until curl -sf "${GITEA}/api/healthz" >/dev/null; do sleep 5; done
+
+              ADMIN_USER=$(kubectl get secret gitea-admin -n gitea -o jsonpath='{.data.username}' | base64 -d)
+              ADMIN_PASS=$(kubectl get secret gitea-admin -n gitea -o jsonpath='{.data.password}' | base64 -d)
+
+              current=$(kubectl get secret gitea-runner-registration -o jsonpath='{.data.token}' 2>/dev/null | base64 -d || true)
+              case "${current}" in
+                ""|placeholder*)
+                  token=$(curl -sf -X POST -u "${ADMIN_USER}:${ADMIN_PASS}" \
+                    "${GITEA}/api/v1/admin/actions/runners/registration-token" | jq -r .token)
+                  { [ -n "${token}" ] && [ "${token}" != "null" ]; } || { echo "No token returned"; exit 1; }
+                  kubectl create secret generic gitea-runner-registration \
+                    --from-literal=token="${token}" \
+                    --dry-run=client -o yaml | kubectl apply -f -
+                  echo "Minted: gitea-runner-registration"
+                  ;;
+                *) echo "Exists: gitea-runner-registration" ;;
+              esac
+
+              # PENDING kedacore/keda#8087: mints gitea-api-token for KEDA
+              # (scaledobject.yaml checklist item 5).
+              # current=$(kubectl get secret gitea-api-token -o jsonpath='{.data.token}' 2>/dev/null | base64 -d || true)
+              # case "${current}" in
+              #   ""|placeholder*)
+              #     # Drop a stale token of the same name so re-mints don't 409.
+              #     curl -sf -X DELETE -u "${ADMIN_USER}:${ADMIN_PASS}" \
+              #       "${GITEA}/api/v1/users/${ADMIN_USER}/tokens/keda-scaler" || true
+              #     token=$(curl -sf -X POST -u "${ADMIN_USER}:${ADMIN_PASS}" \
+              #       -H 'Content-Type: application/json' \
+              #       -d '{"name":"keda-scaler","scopes":["read:admin"]}' \
+              #       "${GITEA}/api/v1/users/${ADMIN_USER}/tokens" | jq -r .sha1)
+              #     { [ -n "${token}" ] && [ "${token}" != "null" ]; } || { echo "No token returned"; exit 1; }
+              #     kubectl create secret generic gitea-api-token \
+              #       --from-literal=token="${token}" \
+              #       --dry-run=client -o yaml | kubectl apply -f -
+              #     echo "Minted: gitea-api-token"
+              #     ;;
+              #   *) echo "Exists: gitea-api-token" ;;
+              # esac
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              # Required by the namespace ResourceQuota.
+              cpu: 100m
+              memory: 128Mi

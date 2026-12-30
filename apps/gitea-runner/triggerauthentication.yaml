@@ -1,0 +1,24 @@
+# PENDING: KEDA Gitea runner scaler release (kedacore/keda#8087)
+# Status: prepared but unconfirmed; not in any KEDA release as of v2.21.0 (checked 2026-09-26). Enable by uncommenting after the checklist in scaledobject.yaml.
+# Tracking: https://github.com/kedacore/keda/pull/8087
+#
+# Everything below is commented out and this file is not listed in
+# kustomization.yaml, so it has no effect on the cluster.
+#
+# Needs the gitea-api-token secret: a Gitea personal access token scoped to
+# match the ScaledObject's `scope:` (the old github-runner setup used
+# read:admin). Uncomment the gitea-api-token minting block in
+# job-bootstrap-tokens.yaml (checklist item 5) before uncommenting this.
+#
+# apiVersion: keda.sh/v1alpha1
+# kind: TriggerAuthentication
+# metadata:
+#   name: gitea-keda-auth
+#   labels:
+#     app.kubernetes.io/name: gitea-runner
+#     app.kubernetes.io/part-of: ci-runners
+# spec:
+#   secretTargetRef:
+#     - parameter: personalAccessToken
+#       name: gitea-api-token
+#       key: token

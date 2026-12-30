@@ -1,0 +1,115 @@
+# Tars the Gitea PVC (gitea-shared-storage, the chart default). local-path
+# volumes are node-pinned, so podAffinity puts this pod on Gitea's node; RWO
+# allows a second mount on the same node.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-gitea-data
+  namespace: gitea
+  labels:
+    app.kubernetes.io/name: backup-gitea-data
+    app.kubernetes.io/part-of: source-control
+spec:
+  schedule: "0 1 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup-gitea-data
+        spec:
+          restartPolicy: OnFailure
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: gitea
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: tar
+              image: alpine:3.20
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  tar -czf "/backup/gitea-data-$(date +%Y%m%dT%H%M%SZ).tar.gz" -C /data .
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: gitea-data
+                  mountPath: /data
+                  readOnly: true
+                - name: backup
+                  mountPath: /backup
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.17.62
+              env:
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: garage-backups-credentials
+                      key: access-key-id
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: garage-backups-credentials
+                      key: secret-access-key
+                - name: AWS_ENDPOINT_URL_S3
+                  value: "http://garage.garage.svc.cluster.local:3900"
+                - name: AWS_REGION
+                  value: "garage"
+              command:
+                - /bin/bash
+                - -ec
+                - |
+                  for f in /backup/*.tar.gz; do
+                    aws s3 cp "${f}" "s3://platform-backups/gitea-data/$(basename "${f}")"
+                  done
+                  cutoff=$(date -d '-14 days' +%Y%m%dT%H%M%SZ)
+                  aws s3 ls s3://platform-backups/gitea-data/ | awk '{print $4}' | while read -r key; do
+                    stamp=$(echo "${key}" | sed -E 's/gitea-data-([0-9TZ]+)\.tar\.gz/\1/')
+                    if [ -n "${stamp}" ] && [ "${stamp}" \< "${cutoff}" ]; then
+                      aws s3 rm "s3://platform-backups/gitea-data/${key}"
+                    fi
+                  done
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+          volumes:
+            - name: gitea-data
+              persistentVolumeClaim:
+                claimName: gitea-shared-storage
+                readOnly: true
+            - name: backup
+              emptyDir: {}

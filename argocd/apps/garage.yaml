@@ -1,0 +1,31 @@
+# Wave 5: after gitea-config (creates the gitea namespace and the RBAC the
+# garage-bootstrap Job writes through), before gitea, whose pod references
+# the S3 credential Secrets that Job mints.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: garage
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Damianko135/gitea-k3s.git
+    targetRevision: main
+    path: apps/garage
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: garage
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: -1
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

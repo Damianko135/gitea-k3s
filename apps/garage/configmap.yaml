@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config-tmpl
+  namespace: garage
+  labels:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/part-of: gitops
+data:
+  # __RPC_SECRET__ and __POD_NAME__ are filled in by the StatefulSet's init
+  # container; keep the placeholders as they are.
+  garage.toml: |
+    metadata_dir = "/data/meta"
+    data_dir     = "/data/data"
+    db_engine    = "lmdb"
+
+    replication_factor = 3
+
+    rpc_bind_addr   = "[::]:3901"
+    rpc_public_addr = "__POD_NAME__.garage-headless.garage.svc.cluster.local:3901"
+    rpc_secret      = "__RPC_SECRET__"
+
+    [s3_api]
+    s3_region    = "garage"
+    api_bind_addr = "[::]:3900"
+    root_domain  = ".s3.garage"
+
+    [admin]
+    api_bind_addr = "[::]:3903"

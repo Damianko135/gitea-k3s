@@ -1,3 +1,6 @@
+# Static-pod template for the API VIP only (app traffic is MetalLB's).
+# scripts/01 and 02 copy it to each control plane, rewriting eth0 to the
+# default-route interface and the address to $VIP.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -38,7 +41,7 @@ spec:
         - name: vip_retryperiod
           value: "2"
         - name: address
-          value: "172.16.69.50"
+          value: "192.168.10.50"
         - name: prometheus_server
           value: ":2112"
       resources:

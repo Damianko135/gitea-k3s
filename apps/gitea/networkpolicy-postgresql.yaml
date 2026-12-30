@@ -1,5 +1,6 @@
 ---
-# Allows Gitea application pods to reach pgpool on 5432.
+# Gitea and the backup-postgresql CronJob. (The chart's own
+# gitea-postgresql-ha-pgpool policy also admits 5432 from anywhere today.)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -16,16 +17,17 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Accept client connections from Gitea
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: gitea
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: backup-postgresql
       ports:
         - protocol: TCP
           port: 5432
   egress:
-    # pgpool routes queries to PostgreSQL nodes
     - to:
         - podSelector:
             matchLabels:
@@ -33,7 +35,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    # DNS
     - to:
         - namespaceSelector:
             matchLabels:
@@ -47,7 +48,7 @@ spec:
         - protocol: TCP
           port: 53
 ---
-# Allows repmgr replication and pgpool health checks between PostgreSQL nodes.
+# repmgr replication between PostgreSQL pods, plus queries from pgpool.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -64,7 +65,6 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # Accept replication connections from peer PostgreSQL nodes (repmgr)
     - from:
         - podSelector:
             matchLabels:
@@ -72,7 +72,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    # Accept query routing from pgpool
     - from:
         - podSelector:
             matchLabels:
@@ -81,7 +80,6 @@ spec:
         - protocol: TCP
           port: 5432
   egress:
-    # Outbound replication to peer PostgreSQL nodes (repmgr streaming replication)
     - to:
         - podSelector:
             matchLabels:
@@ -89,7 +87,6 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-    # DNS
     - to:
         - namespaceSelector:
             matchLabels:

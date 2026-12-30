@@ -1,0 +1,33 @@
+# Wave 1 so its CRDs exist before gitea-runner. No consumer yet: see
+# apps/gitea-runner/scaledobject.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keda
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Damianko135/gitea-k3s.git
+    targetRevision: main
+    path: apps/keda
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # Required: the KEDA scaledjobs CRD exceeds the 262144-byte
+      # last-applied-configuration annotation limit of client-side apply.
+      - ServerSideApply=true
+    retry:
+      limit: -1
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

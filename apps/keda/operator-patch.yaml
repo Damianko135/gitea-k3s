@@ -1,0 +1,12 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keda-operator
+  namespace: keda
+spec:
+  template:
+    spec:
+      hostAliases:
+        - ip: 203.0.113.10
+          hostnames:
+            - git.example.com

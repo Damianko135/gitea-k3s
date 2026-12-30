@@ -3,4 +3,8 @@ kind: L2Advertisement
 metadata:
   name: l2-advertisement
   namespace: metallb-system
-spec: {}
+spec:
+  # The public IP's router is on the public VLAN, reached only through public0
+  # (terraform public_vlan_tag). ARP answers on the internal NIC would go unseen.
+  interfaces:
+    - public0

@@ -12,8 +12,24 @@ spec:
   entryPoints:
     - websecure
   routes:
+    # Trusted automation sources (off-cluster runners, internal tooling) skip
+    # Anubis entirely and hit Gitea directly, with their own rate limit.
+    - kind: Rule
+      match: Host(`git.example.com`) && (ClientIP(`203.0.113.0/24`) || ClientIP(`192.168.0.0/16`))
+      priority: 100
+      middlewares:
+        - name: gitea-rate-limit-trusted
+          namespace: gitea
+      services:
+        - name: gitea-http
+          namespace: gitea
+          port: 3000
     - kind: Rule
       match: Host(`git.example.com`)
+      priority: 1
+      middlewares:
+        - name: gitea-rate-limit
+          namespace: gitea
       services:
         - name: anubis
           port: 8080
@@ -34,8 +50,11 @@ spec:
   entryPoints:
     - web
   routes:
+    # No bypass here: everyone, trusted sources included, is redirected to
+    # HTTPS, so Gitea is never served over cleartext.
     - kind: Rule
       match: Host(`git.example.com`)
+      priority: 1
       middlewares:
         - name: https-redirect
       services:
